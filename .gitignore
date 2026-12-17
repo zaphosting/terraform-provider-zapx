@@ -1,0 +1,6 @@
+/dist/
+/terraform-provider-zapx
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
