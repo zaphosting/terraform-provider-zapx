@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -77,6 +78,10 @@ func apiError(diags *diag.Diagnostics, summary string, err error) {
 // errorText is err.Error() plus the blocking reasons (or raw details) of an
 // API error, so a refusal like `order_blocked` says why.
 func errorText(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return err.Error() + ": the timeout of this resource ran out before ZapX finished. The operation may still be " +
+			"running in ZapX; the next plan shows the result. Raise `timeouts` on the resource to wait longer."
+	}
 	e, ok := zapx.AsError(err)
 	if !ok {
 		return err.Error()
