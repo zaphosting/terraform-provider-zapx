@@ -293,10 +293,10 @@ func (r *vserverResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		// region, template ...): fail the plan instead of the apply.
 		if e, ok := zapx.AsError(err); ok && e.StatusCode >= 400 && e.StatusCode < 500 &&
 			e.StatusCode != 401 && e.StatusCode != 403 && e.StatusCode != 429 {
-			resp.Diagnostics.AddError("The vServer order would be rejected", err.Error())
+			resp.Diagnostics.AddError("The vServer order would be rejected", errorText(err))
 			return
 		}
-		resp.Diagnostics.AddWarning("Could not price the vServer order", err.Error())
+		resp.Diagnostics.AddWarning("Could not price the vServer order", errorText(err))
 		return
 	}
 	if !pv.Allowed {
@@ -528,7 +528,7 @@ func (r *vserverResource) read(ctx context.Context, m *vserverModel, refresh, im
 	id := m.ID.ValueString()
 	v, err := r.client.VServers.Get(ctx, id)
 	if err != nil {
-		diags.AddError("Reading vServer failed", err.Error())
+		diags.AddError("Reading vServer failed", errorText(err))
 		return diags
 	}
 	m.NumericID = types.Int64Value(v.NumericID)
@@ -546,7 +546,7 @@ func (r *vserverResource) read(ctx context.Context, m *vserverModel, refresh, im
 
 	cfg, err := r.client.VServers.Config(ctx, id)
 	if err != nil {
-		diags.AddError("Reading vServer config failed", err.Error())
+		diags.AddError("Reading vServer config failed", errorText(err))
 		return diags
 	}
 	m.Hostname = strOrNullV(cfg.Hostname)
@@ -556,7 +556,7 @@ func (r *vserverResource) read(ctx context.Context, m *vserverModel, refresh, im
 
 	b, err := r.client.VServers.Billing(ctx, id)
 	if err != nil {
-		diags.AddWarning("Reading vServer billing failed", err.Error())
+		diags.AddWarning("Reading vServer billing failed", errorText(err))
 		m.CancellationPending = types.BoolNull()
 		m.CancellationEffectiveAt = types.StringNull()
 		m.CurrentPeriodEnd = types.StringNull()
@@ -601,7 +601,7 @@ func (r *vserverResource) read(ctx context.Context, m *vserverModel, refresh, im
 	if importing || !m.SSHKeys.IsNull() {
 		keys, err := r.assignedKeyIDs(ctx, id)
 		if err != nil {
-			diags.AddWarning("Reading assigned SSH keys failed", err.Error())
+			diags.AddWarning("Reading assigned SSH keys failed", errorText(err))
 		} else if importing && len(keys) == 0 {
 			m.SSHKeys = types.SetNull(types.StringType)
 		} else {
