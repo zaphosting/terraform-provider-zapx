@@ -658,6 +658,7 @@ func (r *vserverResource) Read(ctx context.Context, req resource.ReadRequest, re
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	resp.Diagnostics.Append(errorStateWarning(state)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -693,10 +694,12 @@ func (r *vserverResource) Update(ctx context.Context, req resource.UpdateRequest
 		}
 		if _, err := r.client.Jobs.Wait(ctx, op); err != nil {
 			apiError(&resp.Diagnostics, "Reinstalling the vServer failed", err)
+			r.saveActualState(ctx, &state, resp)
 			return
 		}
 		if _, err := r.client.VServers.WaitUntilReady(ctx, id); err != nil {
 			apiError(&resp.Diagnostics, "Waiting for the reinstalled vServer failed", err)
+			r.saveActualState(ctx, &state, resp)
 			return
 		}
 	}
@@ -730,6 +733,35 @@ func (r *vserverResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// saveActualState stores what the API reports after a reinstall that ZapX
+// accepted but that did not finish: the vServer may now be in `error` with the
+// new template on record, and the state must show that instead of the old
+// values. Errors while reading are ignored (the old state is kept).
+func (r *vserverResource) saveActualState(ctx context.Context, state *vserverModel, resp *resource.UpdateResponse) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	actual := *state
+	if diags := r.read(rctx, &actual, true, false); diags.HasError() {
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(rctx, &actual)...)
+	resp.Diagnostics.Append(errorStateWarning(actual)...)
+}
+
+// errorStateWarning warns about a vServer in the `error` state: ZapX refuses
+// changes to it (reinstall, power, ...) until support has fixed it, and a plan
+// without changes would otherwise hide that.
+func errorStateWarning(m vserverModel) diag.Diagnostics {
+	var diags diag.Diagnostics
+	if m.Status.ValueString() != "error" {
+		return diags
+	}
+	diags.AddWarning("vServer is in an error state",
+		fmt.Sprintf("vServer %s (%s) reports status \"error\", e.g. after a failed reinstall. ZapX refuses most changes to it "+
+			"until it is fixed. Please contact ZAP-Hosting support.", m.Name.ValueString(), m.ID.ValueString()))
+	return diags
 }
 
 func (r *vserverResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
