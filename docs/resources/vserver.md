@@ -76,7 +76,7 @@ output "web_ip" {
 - `name` (String) Display name in the dashboard (2-80 characters). Defaults to a generic name chosen by ZapX.
 - `reinstall_on_template_change` (Boolean) Allow Terraform to reinstall the operating system when `template_id` changes. Default `false`: a template change fails the plan.
 - `request_immediate_start` (Boolean) Your declaration for the right of withdrawal: "I expressly request that ZAP-Hosting starts the service right away, and I know that if I withdraw, I owe compensation for the days used, unless my one-time money-back guarantee applies." Most paid orders are refused without it, so set it to `true` if you agree. Only used when the vServer is ordered. Default `false`.
-- `ssh_keys` (Set of String) IDs of account SSH keys (`zapx_ssh_key`) assigned to the vServer (Linux only). When set, Terraform manages the complete list of assigned keys. Do not combine with `zapx_vserver_ssh_key_assignment` for the same vServer.
+- `ssh_keys` (Set of String) IDs of account SSH keys (`zapx_ssh_key`) assigned to the vServer (Linux only). An apply waits until the keys are on the server, so a login works afterwards. When set, Terraform manages the complete list of assigned keys. Do not combine with `zapx_vserver_ssh_key_assignment` for the same vServer.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only

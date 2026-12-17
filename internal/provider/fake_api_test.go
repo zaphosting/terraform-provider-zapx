@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,11 @@ type fakeAPI struct {
 	assigned   map[string][]string
 	firewalls  map[string]*fakeFirewall
 	orderCount int
+	// Deploy states of assigned keys, per key id: each read of the list moves
+	// on to the next state. Assigning a key starts over with keyScript.
+	keyStates   map[string][]string
+	keyScript   []string
+	assignCount int
 }
 
 type fakeFirewall struct {
@@ -211,12 +217,29 @@ func (f *fakeAPI) vserverRoutes(w http.ResponseWriter, m, id string, rest []stri
 	case sub == "ssh-keys" && m == "GET":
 		var list []any
 		for _, k := range f.assigned[id] {
-			list = append(list, map[string]any{"assignmentId": "a" + k, "sshKeyId": k, "id": k, "name": k})
+			a := map[string]any{"assignmentId": "a" + k, "sshKeyId": k, "id": k, "name": k}
+			if st := f.keyStates[k]; len(st) > 0 {
+				a["deployState"] = st[0]
+				if st[0] == "failed" {
+					a["deployErrorKind"] = "guest_unreachable"
+				}
+				if len(st) > 1 {
+					f.keyStates[k] = st[1:]
+				}
+			}
+			list = append(list, a)
 		}
 		ok(w, map[string]any{"sshKeys": list})
 	case sub == "ssh-keys" && m == "POST":
 		k, _ := body["sshKeyId"].(string)
-		f.assigned[id] = append(f.assigned[id], k)
+		if !slices.Contains(f.assigned[id], k) {
+			f.assigned[id] = append(f.assigned[id], k)
+		}
+		f.assignCount++
+		if f.keyStates == nil {
+			f.keyStates = map[string][]string{}
+		}
+		f.keyStates[k] = slices.Clone(f.keyScript)
 		ok(w, op())
 	case len(rest) == 2 && rest[0] == "ssh-keys" && m == "DELETE":
 		var keep []string

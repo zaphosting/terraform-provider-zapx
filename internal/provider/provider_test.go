@@ -305,3 +305,54 @@ func TestUnitOrderNeedsImmediateStart(t *testing.T) {
 		t.Fatalf("%d orders placed", f.orderCount)
 	}
 }
+
+// A key that ZapX cannot install must not fail the apply (the new vServer would
+// be tainted and ordered again); the next apply assigns it once more.
+func TestUnitSSHKeyNotInstalled(t *testing.T) {
+	if os.Getenv("TF_ACC_TERRAFORM_PATH") == "" && os.Getenv("TF_ACC") == "" {
+		t.Skip("needs a terraform binary (set TF_ACC_TERRAFORM_PATH)")
+	}
+	f := newFakeAPI(t)
+	f.keyScript = []string{"pending", "failed"}
+	cfg := providerBlock(f.srv.URL) + `
+resource "zapx_ssh_key" "k" {
+  name       = "unit"
+  public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnitTest unit@test"
+}
+
+resource "zapx_vserver" "v" {
+  plan                    = "vps-4gb"
+  billing_cycle           = "monthly"
+  region                  = "de-egh"
+  template_id             = "tpl-debian12"
+  name                    = "keys"
+  request_immediate_start = true
+  ssh_keys                = [zapx_ssh_key.k.id]
+}
+`
+	counts := func(orders, assigns int) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if f.orderCount != orders || f.assignCount != assigns {
+				return fmt.Errorf("expected %d orders and %d assignments, got %d and %d", orders, assigns, f.orderCount, f.assignCount)
+			}
+			return nil
+		}
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{
+				Config:             cfg,
+				ExpectNonEmptyPlan: true,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("zapx_vserver.v", "ssh_keys.#", "1"), counts(1, 1)),
+			},
+			{
+				PreConfig: func() { f.keyScript = []string{"pending", "pending", "applied"} },
+				Config:    cfg,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("zapx_vserver.v", "ssh_keys.#", "1"), counts(1, 2)),
+			},
+		},
+	})
+}

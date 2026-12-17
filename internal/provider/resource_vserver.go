@@ -159,7 +159,7 @@ func (r *vserverResource) Schema(ctx context.Context, _ resource.SchemaRequest, 
 				Default:  booldefault.StaticBool(false),
 			},
 			"ssh_keys": schema.SetAttribute{
-				MarkdownDescription: "IDs of account SSH keys (`zapx_ssh_key`) assigned to the vServer (Linux only). When set, Terraform manages the complete list of assigned keys. " +
+				MarkdownDescription: "IDs of account SSH keys (`zapx_ssh_key`) assigned to the vServer (Linux only). An apply waits until the keys are on the server, so a login works afterwards. When set, Terraform manages the complete list of assigned keys. " +
 					"Do not combine with `zapx_vserver_ssh_key_assignment` for the same vServer.",
 				Optional:    true,
 				ElementType: types.StringType,
@@ -402,7 +402,7 @@ func (r *vserverResource) Create(ctx context.Context, req resource.CreateRequest
 
 	desired := setStrings(ctx, plan.SSHKeys, &resp.Diagnostics)
 	if len(desired) > 0 {
-		if err := r.syncSSHKeys(ctx, id, desired, nil); err != nil {
+		if err := r.syncSSHKeys(ctx, id, desired, nil, &resp.Diagnostics); err != nil {
 			r.fillUnknown(&plan)
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 			apiError(&resp.Diagnostics, "Assigning SSH keys failed", err)
@@ -447,14 +447,18 @@ func setStrings(ctx context.Context, s types.Set, diags *diag.Diagnostics) []str
 	return out
 }
 
-func (r *vserverResource) syncSSHKeys(ctx context.Context, id string, desired, current []string) error {
+// syncSSHKeys assigns missing keys, assigns keys again that ZapX could not
+// install, removes the others and waits until the keys are on the vServer. A key
+// that cannot be installed is only a warning: an error would taint a new
+// vServer, and the next apply would order another one.
+func (r *vserverResource) syncSSHKeys(ctx context.Context, id string, desired []string, current []zapx.SSHKeyAssignment, diags *diag.Diagnostics) error {
 	want := map[string]bool{}
 	for _, k := range desired {
 		want[k] = true
 	}
 	have := map[string]bool{}
-	for _, k := range current {
-		have[k] = true
+	for _, a := range current {
+		have[assignmentKeyID(a)] = a.DeployState != zapx.SSHKeyFailed
 	}
 	for _, k := range desired {
 		if have[k] {
@@ -468,7 +472,8 @@ func (r *vserverResource) syncSSHKeys(ctx context.Context, id string, desired, c
 			return fmt.Errorf("assign SSH key %s: %w", k, err)
 		}
 	}
-	for _, k := range current {
+	for _, a := range current {
+		k := assignmentKeyID(a)
 		if want[k] {
 			continue
 		}
@@ -480,24 +485,26 @@ func (r *vserverResource) syncSSHKeys(ctx context.Context, id string, desired, c
 			return fmt.Errorf("remove SSH key %s: %w", k, err)
 		}
 	}
+	if len(desired) > 0 {
+		if err := waitForSSHKeys(ctx, r.client, id, desired...); err != nil {
+			diags.AddWarning("SSH key not installed on the vServer yet", sshKeyWaitText(err))
+		}
+	}
 	return nil
 }
 
-func (r *vserverResource) assignedKeyIDs(ctx context.Context, id string) ([]string, error) {
-	list, err := r.client.SSHKeys.ListAssigned(ctx, id)
-	if err != nil {
-		return nil, err
-	}
+// sshKeyIDs returns the sorted ids of assigned keys. Without includeFailed,
+// keys that ZapX could not install are left out, so that the next apply assigns
+// them again.
+func sshKeyIDs(list []zapx.SSHKeyAssignment, includeFailed bool) []string {
 	out := make([]string, 0, len(list))
 	for _, a := range list {
-		k := a.SSHKeyID
-		if k == "" {
-			k = a.ID
+		if includeFailed || a.DeployState != zapx.SSHKeyFailed {
+			out = append(out, assignmentKeyID(a))
 		}
-		out = append(out, k)
 	}
 	sort.Strings(out)
-	return out, nil
+	return out
 }
 
 // resolvePendingOrder turns an "order:<id>" state id into the vServer id once it exists.
@@ -599,7 +606,15 @@ func (r *vserverResource) read(ctx context.Context, m *vserverModel, refresh, im
 	}
 
 	if importing || !m.SSHKeys.IsNull() {
-		keys, err := r.assignedKeyIDs(ctx, id)
+		list, err := r.client.SSHKeys.ListAssigned(ctx, id)
+		// The result of an apply must match the configuration, so only a
+		// refresh reports keys that could not be installed as missing.
+		drift := refresh && !importing
+		keys := sshKeyIDs(list, !drift)
+		if drift && len(keys) < len(list) {
+			diags.AddWarning("SSH key not installed on the vServer",
+				fmt.Sprintf("ZapX could not write %d assigned SSH key(s) to vServer %s. Make sure the vServer is running; the next apply assigns them again.", len(list)-len(keys), id))
+		}
 		if err != nil {
 			diags.AddWarning("Reading assigned SSH keys failed", errorText(err))
 		} else if importing && len(keys) == 0 {
@@ -717,12 +732,12 @@ func (r *vserverResource) Update(ctx context.Context, req resource.UpdateRequest
 		}
 	}
 	if !plan.SSHKeys.IsNull() && !plan.SSHKeys.IsUnknown() {
-		current, err := r.assignedKeyIDs(ctx, id)
+		current, err := r.client.SSHKeys.ListAssigned(ctx, id)
 		if err != nil {
 			apiError(&resp.Diagnostics, "Reading assigned SSH keys failed", err)
 			return
 		}
-		if err := r.syncSSHKeys(ctx, id, setStrings(ctx, plan.SSHKeys, &resp.Diagnostics), current); err != nil {
+		if err := r.syncSSHKeys(ctx, id, setStrings(ctx, plan.SSHKeys, &resp.Diagnostics), current, &resp.Diagnostics); err != nil {
 			apiError(&resp.Diagnostics, "Updating SSH keys failed", err)
 			return
 		}

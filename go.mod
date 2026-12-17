@@ -9,7 +9,7 @@ require (
 	github.com/hashicorp/terraform-plugin-go v0.31.0
 	github.com/hashicorp/terraform-plugin-log v0.11.0
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
-	github.com/zaphosting/zapx-go v1.0.0
+	github.com/zaphosting/zapx-go v1.0.1-0.20261217211921-bc99c5cf80aa
 )
 
 require (

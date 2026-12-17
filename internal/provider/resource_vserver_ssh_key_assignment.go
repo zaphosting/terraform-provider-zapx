@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -73,6 +75,16 @@ func (r *sshKeyAssignmentResource) Create(ctx context.Context, req resource.Crea
 	}
 	plan.ID = types.StringValue(vs + "/" + key)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if err := waitForSSHKeys(ctx, r.client, vs, key); err != nil {
+		// Saved first: an error taints only the assignment, so the next apply
+		// assigns the key again.
+		var de *zapx.SSHKeyDeployError
+		if errors.As(err, &de) {
+			resp.Diagnostics.AddError("SSH key not installed on the vServer", sshKeyWaitText(err))
+			return
+		}
+		resp.Diagnostics.AddWarning("SSH key not installed on the vServer yet", sshKeyWaitText(err))
+	}
 }
 
 func (r *sshKeyAssignmentResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -92,6 +104,11 @@ func (r *sshKeyAssignmentResource) Read(ctx context.Context, req resource.ReadRe
 	}
 	for _, a := range list {
 		if a.SSHKeyID == state.SSHKeyID.ValueString() || a.ID == state.SSHKeyID.ValueString() {
+			if a.DeployState == zapx.SSHKeyFailed {
+				resp.Diagnostics.AddWarning("SSH key not installed on the vServer",
+					fmt.Sprintf("ZapX could not write SSH key %s to vServer %s. Make sure the vServer is running, then assign the key again with `terraform apply -replace` for this assignment.",
+						state.SSHKeyID.ValueString(), state.VServerID.ValueString()))
+			}
 			resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 			return
 		}
