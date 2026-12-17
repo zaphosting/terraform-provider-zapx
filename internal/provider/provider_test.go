@@ -198,6 +198,33 @@ resource "zapx_vserver_firewall" "fw" {
 	})
 }
 
+// A failed reinstall fails the apply and stores what the API reports
+// afterwards (status error, new template), so a later plan does not show
+// stale values.
+func TestUnitFailedReinstallKeepsActualState(t *testing.T) {
+	needTerraform(t)
+	f := newFakeAPI(t)
+	opts := "reinstall_on_template_change = true"
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProviders,
+		Steps: []resource.TestStep{
+			{Config: vserverConfig(f.srv.URL, "vps-4gb", fakeTemplateDebian, opts)},
+			{
+				Config:      vserverConfig(f.srv.URL, "vps-4gb", fakeTemplateBroken, opts),
+				ExpectError: regexp.MustCompile(`Reinstalling the vServer failed`),
+			},
+			{
+				Config: vserverConfig(f.srv.URL, "vps-4gb", fakeTemplateBroken, opts),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("zapx_vserver.v", "status", "error"),
+					resource.TestCheckResourceAttr("zapx_vserver.v", "template_id", fakeTemplateBroken),
+					f.expectOrders(1),
+				),
+			},
+		},
+	})
+}
+
 // A plan changed in the dashboard shows up as a replacement; updating the
 // configuration resolves it without a new order.
 func TestUnitPlanChangedOutsideTerraform(t *testing.T) {

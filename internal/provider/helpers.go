@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -70,7 +72,32 @@ func intOrNull(p *int) types.Int64 {
 }
 
 func apiError(diags *diag.Diagnostics, summary string, err error) {
-	diags.AddError(summary, err.Error())
+	diags.AddError(summary, errorText(err))
+}
+
+// errorText is err.Error() plus the blocking reasons (or raw details) of an
+// API error, so a refusal like `order_blocked` says why.
+func errorText(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return err.Error() + ": the timeout of this resource ran out before ZapX finished. The operation may still be " +
+			"running in ZapX; the next plan shows the result. Raise `timeouts` on the resource to wait longer."
+	}
+	e, ok := zapx.AsError(err)
+	if !ok {
+		return err.Error()
+	}
+	msg := e.Error()
+	if rs := e.BlockingReasons(); len(rs) > 0 {
+		parts := make([]string, 0, len(rs))
+		for _, r := range rs {
+			parts = append(parts, r.String())
+		}
+		return msg + "\nBlocking reasons: " + strings.Join(parts, "; ")
+	}
+	if len(e.Details) > 0 && string(e.Details) != "null" {
+		return msg + "\nDetails: " + string(e.Details)
+	}
+	return msg
 }
 
 func itoa(i int) string { return fmt.Sprint(i) }

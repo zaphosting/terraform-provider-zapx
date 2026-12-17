@@ -35,6 +35,8 @@ type fakeFirewall struct {
 const (
 	fakeTemplateDebian = "tpl-debian12"
 	fakeTemplateUbuntu = "tpl-ubuntu24"
+	// fakeTemplateBroken makes a reinstall fail and leaves the vServer in `error`.
+	fakeTemplateBroken = "tpl-broken"
 )
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -196,6 +198,12 @@ func (f *fakeAPI) vserverRoutes(w http.ResponseWriter, m, id string, rest []stri
 		tpl, _ := body["templateId"].(string)
 		v["template"], v["templateId"] = templateName(tpl), tpl
 		f.assigned[id] = nil
+		if tpl == fakeTemplateBroken {
+			v["status"] = "error"
+			ok(w, map[string]any{"operation": map[string]any{"id": "opfail", "status": "failed", "action": "reinstall",
+				"error": "The operation failed. Please try again later or contact support."}})
+			return
+		}
 		if keep, has := body["keepFirewall"].(bool); has && !keep {
 			f.firewalls[id] = &fakeFirewall{Options: map[string]any{"enable": true, "policyIn": "ACCEPT", "policyOut": "ACCEPT"}}
 		}
